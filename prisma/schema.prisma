@@ -1,0 +1,459 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           String    @id @default(cuid())
+  name         String
+  email        String    @unique
+  passwordHash String
+  role         String    @default("ADMIN")
+  isActive     Boolean   @default(true)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  sessions     Session[]
+  mediaAssets  MediaAsset[]
+  contentRevisions ContentRevision[]
+  duesRecordsUpdated DuesRecord[]
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  token     String   @unique
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+}
+
+model SiteSetting {
+  id                String   @id @default(cuid())
+  singletonKey      String   @unique @default("default")
+  clubName          String   @default("LMZSK Spor Kulubu")
+  showClubName      Boolean  @default(true)
+  visualStyle       String   @default("SPORTIVE")
+  slogan            String?
+  logoUrl           String?
+  darkLogoUrl       String?
+  faviconUrl        String?
+  primaryColor      String   @default("#1bbfcf")
+  accentColor       String   @default("#0b0f11")
+  contactEmail      String?
+  phone             String?
+  whatsappPhone     String?
+  address           String?
+  heroTitle         String?
+  heroSubtitle      String?
+  lightThemeRatio   String   @default("80/20")
+  darkThemeRatio    String   @default("80/20")
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+}
+
+model Page {
+  id         String        @id @default(cuid())
+  title      String
+  slug       String        @unique
+  summary    String?
+  content    String        @default("")
+  coverUrl   String?
+  status     String        @default("DRAFT")
+  scheduledPublishAt DateTime?
+  publishedAt DateTime?
+  isSystem   Boolean       @default(false)
+  systemKey  String?       @unique
+  createdAt  DateTime      @default(now())
+  updatedAt  DateTime      @updatedAt
+  menuItems  MenuItem[]
+}
+
+model MenuItem {
+  id        String       @id @default(cuid())
+  label     String
+  href      String
+  itemType  String       @default("SYSTEM_ROUTE")
+  order     Int          @default(0)
+  isVisible Boolean      @default(true)
+  pageId    String?
+  branchId  String?
+  page      Page?        @relation(fields: [pageId], references: [id], onDelete: SetNull)
+  branch    Branch?      @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  createdAt DateTime     @default(now())
+  updatedAt DateTime     @updatedAt
+
+  @@index([order])
+}
+
+model Branch {
+  id            String               @id @default(cuid())
+  name          String
+  slug          String               @unique
+  intro         String               @default("")
+  coverUrl      String?
+  status        String               @default("DRAFT")
+  scheduledPublishAt DateTime?
+  publishedAt DateTime?
+  createdAt     DateTime             @default(now())
+  updatedAt     DateTime             @updatedAt
+  coaches       BranchCoach[]
+  scheduleItems BranchScheduleItem[]
+  galleryImages GalleryImage[]
+  menuItems     MenuItem[]
+  capacities    BranchCapacity[]
+  athletes      Athlete[]
+  trialApplications TrialApplication[]
+}
+
+model BranchCoach {
+  id       String  @id @default(cuid())
+  branchId String
+  branch   Branch  @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  name     String
+  title    String?
+  bio      String  @default("")
+  photoUrl String?
+  order    Int     @default(0)
+
+  @@index([branchId, order])
+}
+
+model BranchScheduleItem {
+  id        String @id @default(cuid())
+  branchId  String
+  branch    Branch @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  dayLabel  String
+  startTime String
+  endTime   String
+  location  String?
+  note      String?
+  order     Int    @default(0)
+
+  @@index([branchId, order])
+}
+
+model Announcement {
+  id          String        @id @default(cuid())
+  title       String
+  slug        String        @unique
+  excerpt     String?
+  content     String        @default("")
+  coverUrl    String?
+  status      String   @default("DRAFT")
+  scheduledPublishAt DateTime?
+  publishedAt DateTime?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+}
+
+model GalleryAlbum {
+  id          String        @id @default(cuid())
+  title       String
+  slug        String        @unique
+  description String?
+  coverUrl    String?
+  category    String        @default("GENERAL")
+  status      String   @default("DRAFT")
+  scheduledPublishAt DateTime?
+  publishedAt DateTime?
+  order       Int           @default(0)
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+  images      GalleryImage[]
+
+  @@index([order])
+}
+
+model TrialApplication {
+  id              String   @id @default(cuid())
+  fullName        String
+  birthYear       Int
+  guardianName    String
+  phone           String
+  email           String?
+  branchId        String?
+  branchInterest  String
+  experienceLevel String?
+  preferredDays   String?
+  message         String?
+  status          String   @default("NEW")
+  queuePosition   Int?
+  parentId        String?
+  athleteId       String?  @unique
+  promotedAt      DateTime?
+  notifiedAt      DateTime?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  branch          Branch?  @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  parent          Parent?  @relation(fields: [parentId], references: [id], onDelete: SetNull)
+  athlete         Athlete? @relation("TrialPromotedAthlete", fields: [athleteId], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
+  @@index([branchId, queuePosition])
+  @@index([parentId])
+}
+
+model Event {
+  id                 String   @id @default(cuid())
+  title              String
+  slug               String   @unique
+  excerpt            String?
+  content            String   @default("")
+  coverUrl           String?
+  eventDate          DateTime
+  location           String?
+  registrationUrl    String?
+  status             String   @default("DRAFT")
+  scheduledPublishAt DateTime?
+  publishedAt        DateTime?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+}
+
+model Achievement {
+  id                 String   @id @default(cuid())
+  title              String
+  slug               String   @unique
+  excerpt            String?
+  content            String   @default("")
+  coverUrl           String?
+  achievementDate    DateTime?
+  category           String?
+  athleteOrTeam      String?
+  status             String   @default("DRAFT")
+  scheduledPublishAt DateTime?
+  publishedAt        DateTime?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+}
+
+model GalleryImage {
+  id        String        @id @default(cuid())
+  albumId   String?
+  branchId  String?
+  title     String?
+  url       String
+  alt       String?
+  caption   String?
+  order     Int           @default(0)
+  status    String   @default("PUBLISHED")
+  createdAt DateTime      @default(now())
+  album     GalleryAlbum? @relation(fields: [albumId], references: [id], onDelete: SetNull)
+  branch    Branch?       @relation(fields: [branchId], references: [id], onDelete: SetNull)
+
+  @@index([albumId, order])
+  @@index([branchId, order])
+}
+
+model ContactMessage {
+  id        String               @id @default(cuid())
+  name      String
+  email     String
+  phone     String?
+  subject   String?
+  message   String
+  status    String   @default("NEW")
+  createdAt DateTime             @default(now())
+  updatedAt DateTime             @updatedAt
+}
+
+model MediaAsset {
+  id           String   @id @default(cuid())
+  fileName     String
+  originalName String
+  mimeType     String
+  size         Int
+  relativePath String
+  url          String
+  uploadedById String?
+  uploadedBy   User?    @relation(fields: [uploadedById], references: [id], onDelete: SetNull)
+  createdAt    DateTime @default(now())
+  variants     MediaVariant[]
+
+  @@index([uploadedById])
+}
+
+model BranchCapacity {
+  id                   String   @id @default(cuid())
+  branchId             String   @unique
+  maxActiveApplications Int?
+  waitingEnabled       Boolean  @default(true)
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+  branch               Branch   @relation(fields: [branchId], references: [id], onDelete: Cascade)
+}
+
+model Parent {
+  id                String             @id @default(cuid())
+  fullName          String
+  phone             String             @unique
+  email             String?
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+  athletes          Athlete[]
+  sessions          ParentSession[]
+  otpCodes          OtpCode[]
+  trialApplications TrialApplication[]
+}
+
+model Athlete {
+  id                     String            @id @default(cuid())
+  fullName               String
+  birthYear              Int
+  status                 String            @default("ACTIVE")
+  parentId               String
+  branchId               String?
+  createdAt              DateTime          @default(now())
+  updatedAt              DateTime          @updatedAt
+  parent                 Parent            @relation(fields: [parentId], references: [id], onDelete: Cascade)
+  branch                 Branch?           @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  attendanceRecords      AttendanceRecord[]
+  duesRecords            DuesRecord[]
+  promotedFromTrial      TrialApplication? @relation("TrialPromotedAthlete")
+
+  @@index([parentId])
+  @@index([branchId])
+}
+
+model AttendanceRecord {
+  id          String   @id @default(cuid())
+  athleteId   String
+  sessionDate DateTime
+  status      String   @default("PRESENT")
+  note        String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  athlete     Athlete  @relation(fields: [athleteId], references: [id], onDelete: Cascade)
+
+  @@index([athleteId, sessionDate])
+}
+
+model DuesRecord {
+  id           String   @id @default(cuid())
+  athleteId    String
+  periodLabel  String
+  amountCents  Int
+  status       String   @default("PENDING")
+  dueDate      DateTime?
+  paidAt       DateTime?
+  note         String?
+  updatedById  String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  athlete      Athlete  @relation(fields: [athleteId], references: [id], onDelete: Cascade)
+  updatedBy    User?    @relation(fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@index([athleteId, periodLabel])
+  @@index([updatedById])
+}
+
+model ParentSession {
+  id        String   @id @default(cuid())
+  token     String   @unique
+  parentId  String
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  parent    Parent   @relation(fields: [parentId], references: [id], onDelete: Cascade)
+
+  @@index([parentId])
+}
+
+model OtpCode {
+  id         String   @id @default(cuid())
+  parentId   String
+  phone      String
+  codeHash   String
+  purpose    String   @default("LOGIN")
+  expiresAt  DateTime
+  usedAt     DateTime?
+  attemptCount Int    @default(0)
+  createdAt  DateTime @default(now())
+  parent     Parent   @relation(fields: [parentId], references: [id], onDelete: Cascade)
+
+  @@index([phone, createdAt])
+  @@index([parentId, purpose, expiresAt])
+}
+
+model NotificationLog {
+  id             String   @id @default(cuid())
+  channel        String
+  provider       String
+  recipient      String
+  template       String
+  payloadJson    String?
+  status         String   @default("PENDING")
+  externalId     String?
+  errorMessage   String?
+  retryCount     Int      @default(0)
+  nextRetryAt    DateTime?
+  sentAt         DateTime?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([status, nextRetryAt])
+}
+
+model MediaVariant {
+  id           String     @id @default(cuid())
+  mediaAssetId String
+  variantKey   String
+  width        Int?
+  height       Int?
+  format       String
+  size         Int
+  relativePath String
+  url          String
+  focalX       Float?
+  focalY       Float?
+  createdAt    DateTime   @default(now())
+  mediaAsset   MediaAsset @relation(fields: [mediaAssetId], references: [id], onDelete: Cascade)
+
+  @@unique([mediaAssetId, variantKey])
+  @@index([mediaAssetId])
+}
+
+model AnalyticsEvent {
+  id         String   @id @default(cuid())
+  eventType  String
+  path       String?
+  referrer   String?
+  source     String?
+  medium     String?
+  campaign   String?
+  term       String?
+  content    String?
+  anonId     String?
+  sessionId  String?
+  metadataJson String?
+  occurredAt DateTime @default(now())
+  createdAt  DateTime @default(now())
+
+  @@index([eventType, occurredAt])
+  @@index([path, occurredAt])
+  @@index([source, medium, campaign, occurredAt])
+}
+
+model ContentRevision {
+  id            String   @id @default(cuid())
+  contentType   String
+  contentId     String
+  version       Int
+  title         String
+  status        String
+  operation     String
+  changeSummary String?
+  snapshotJson  String
+  createdById   String?
+  createdBy     User?    @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt     DateTime @default(now())
+
+  @@unique([contentType, contentId, version])
+  @@index([contentType, contentId, createdAt])
+  @@index([createdById])
+}

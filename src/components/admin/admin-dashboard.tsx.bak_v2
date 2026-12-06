@@ -1,0 +1,1870 @@
+
+"use client";
+
+import {
+  useEffect,
+  useMemo,
+  useState,
+  useTransition,
+  type ComponentType,
+} from "react";
+import type {
+  Announcement,
+  Branch,
+  BranchCoach,
+  BranchScheduleItem,
+  ContactMessage,
+  GalleryAlbum,
+  GalleryImage,
+  MediaAsset,
+  MenuItem,
+  Page,
+  SiteSetting,
+  User,
+} from "@prisma/client";
+import {
+  CalendarClock,
+  ChevronLeft,
+  ChevronRight,
+  Compass,
+  DatabaseBackup,
+  FileImage,
+  FileText,
+  GripVertical,
+  Images,
+  ImagePlus,
+  LayoutPanelTop,
+  ListOrdered,
+  Menu as MenuIcon,
+  Megaphone,
+  MessageSquare,
+  SearchCheck,
+  Search,
+  Settings2,
+  Shield,
+  Sparkles,
+  X,
+  UsersRound,
+} from "lucide-react";
+
+import { RichTextEditor } from "@/components/admin/rich-text-editor";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/cn";
+import type {
+  ContactMessageStatus,
+  ScheduleState,
+  ScheduleContentType,
+  MenuItemType,
+  PublishStatus,
+  UserRole,
+  VisualStyle,
+} from "@/lib/constants";
+import { slugify } from "@/lib/slug";
+import type { BackupRestoreResult, BackupSnapshot, ScheduledItem } from "@/types/admin";
+
+type AdminUser = Pick<User, "id" | "name" | "email" | "role" | "isActive" | "createdAt">;
+
+type AdminInitialData = {
+  currentUser: { id: string; name: string; email: string; role: UserRole };
+  settings: SiteSetting;
+  pages: Page[];
+  menuItems: MenuItem[];
+  branches: BranchWithDetails[];
+  announcements: Announcement[];
+  albums: AlbumWithImages[];
+  mediaAssets: MediaAsset[];
+  users: AdminUser[];
+  contactMessages: ContactMessage[];
+};
+
+type BranchWithDetails = Branch & {
+  coaches: BranchCoach[];
+  scheduleItems: BranchScheduleItem[];
+  galleryImages: GalleryImage[];
+};
+
+type AlbumWithImages = GalleryAlbum & {
+  images: GalleryImage[];
+};
+
+type TabId =
+  | "settings"
+  | "pages"
+  | "menu"
+  | "branches"
+  | "announcements"
+  | "gallery"
+  | "calendar"
+  | "backups"
+  | "media"
+  | "messages"
+  | "users";
+
+type PageFilter = "ALL" | PublishStatus;
+type MessageFilter = "ALL" | ContactMessageStatus;
+type UserFilter = "ALL" | UserRole;
+
+const tabItems: Array<{ id: TabId; label: string; icon: ComponentType<{ className?: string }> }> = [
+  { id: "settings", label: "Ayarlar", icon: Settings2 },
+  { id: "pages", label: "Sayfalar", icon: FileText },
+  { id: "menu", label: "Menu", icon: LayoutPanelTop },
+  { id: "branches", label: "Branslar", icon: Compass },
+  { id: "announcements", label: "Duyurular", icon: Megaphone },
+  { id: "gallery", label: "Galeri", icon: FileImage },
+  { id: "calendar", label: "Takvim", icon: CalendarClock },
+  { id: "backups", label: "Yedekler", icon: DatabaseBackup },
+  { id: "media", label: "Medya", icon: ImagePlus },
+  { id: "messages", label: "Mesajlar", icon: MessageSquare },
+  { id: "users", label: "Kullanicilar", icon: Shield },
+];
+
+const PAGE_SIZE = 8;
+
+async function sendJson<T>(url: string, method: string, body?: unknown): Promise<T> {
+  const response = await fetch(url, {
+    method,
+    headers: body ? { "Content-Type": "application/json" } : undefined,
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const payload = (await response.json()) as T & { message?: string };
+  if (!response.ok) throw new Error(payload.message ?? "Islem basarisiz.");
+  return payload;
+}
+
+export function AdminDashboard({ initialData }: { initialData: AdminInitialData }) {
+  const [activeTab, setActiveTab] = useState<TabId>("settings");
+  const [settings, setSettings] = useState(initialData.settings);
+  const [pages, setPages] = useState(initialData.pages);
+  const [menuItems, setMenuItems] = useState(initialData.menuItems);
+  const [branches, setBranches] = useState(initialData.branches);
+  const [announcements, setAnnouncements] = useState(initialData.announcements);
+  const [albums, setAlbums] = useState(initialData.albums);
+  const [mediaAssets, setMediaAssets] = useState(initialData.mediaAssets);
+  const [users, setUsers] = useState(initialData.users);
+  const [messages, setMessages] = useState(initialData.contactMessages);
+  const [branchesJson, setBranchesJson] = useState(JSON.stringify(initialData.branches, null, 2));
+  const [announcementsJson, setAnnouncementsJson] = useState(
+    JSON.stringify(initialData.announcements, null, 2),
+  );
+  const [albumsJson, setAlbumsJson] = useState(JSON.stringify(initialData.albums, null, 2));
+  const [editingPage, setEditingPage] = useState<Page>(pages[0] ?? emptyPage());
+  const [editingBranch, setEditingBranch] = useState<BranchWithDetails>(
+    initialData.branches[0] ?? emptyBranch(),
+  );
+  const [editingAnnouncement, setEditingAnnouncement] = useState<Announcement>(
+    initialData.announcements[0] ?? emptyAnnouncement(),
+  );
+  const [editingAlbum, setEditingAlbum] = useState<AlbumWithImages>(
+    initialData.albums[0] ?? emptyAlbum(),
+  );
+
+  const [isPending, startTransition] = useTransition();
+  const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState<string | null>(null);
+
+  const [newUser, setNewUser] = useState({
+    name: "",
+    email: "",
+    password: "",
+    role: "ADMIN" as UserRole,
+  });
+  const [draggedMenuId, setDraggedMenuId] = useState<string | null>(null);
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
+  const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
+
+  const [commandOpen, setCommandOpen] = useState(false);
+  const [commandQuery, setCommandQuery] = useState("");
+  const [advancedMode, setAdvancedMode] = useState({
+    branches: false,
+    announcements: false,
+    gallery: false,
+  });
+
+  const [pageQuery, setPageQuery] = useState("");
+  const [pageFilter, setPageFilter] = useState<PageFilter>("ALL");
+  const [pagesPage, setPagesPage] = useState(1);
+
+  const [menuQuery, setMenuQuery] = useState("");
+
+  const [mediaQuery, setMediaQuery] = useState("");
+  const [mediaPage, setMediaPage] = useState(1);
+
+  const [messageQuery, setMessageQuery] = useState("");
+  const [messageFilter, setMessageFilter] = useState<MessageFilter>("ALL");
+  const [messagesPage, setMessagesPage] = useState(1);
+
+  const [userQuery, setUserQuery] = useState("");
+  const [userFilter, setUserFilter] = useState<UserFilter>("ALL");
+  const [usersPage, setUsersPage] = useState(1);
+
+  const [branchQuery, setBranchQuery] = useState("");
+  const [branchesPage, setBranchesPage] = useState(1);
+  const [branchStatusFilter, setBranchStatusFilter] = useState<PageFilter>("ALL");
+
+  const [announcementQuery, setAnnouncementQuery] = useState("");
+  const [announcementsPage, setAnnouncementsPage] = useState(1);
+  const [announcementStatusFilter, setAnnouncementStatusFilter] = useState<PageFilter>("ALL");
+
+  const [albumQuery, setAlbumQuery] = useState("");
+  const [albumsPage, setAlbumsPage] = useState(1);
+  const [albumStatusFilter, setAlbumStatusFilter] = useState<PageFilter>("ALL");
+
+  const [calendarItems, setCalendarItems] = useState<ScheduledItem[]>([]);
+  const [backupSnapshots, setBackupSnapshots] = useState<BackupSnapshot[]>([]);
+  const [backupConfirmText, setBackupConfirmText] = useState("");
+  const [selectedBackupId, setSelectedBackupId] = useState("");
+
+  const sortedMenu = useMemo(() => [...menuItems].sort((a, b) => a.order - b.order), [menuItems]);
+  const isManager = initialData.currentUser.role === "KULUP_YONETICISI";
+  const visibleTabs = useMemo(
+    () => tabItems.filter((tab) => (tab.id === "users" ? isManager : true)),
+    [isManager],
+  );
+
+  useEffect(() => {
+    document.documentElement.dataset.visualStyle =
+      settings.visualStyle === "CORPORATE" ? "corporate" : "sportive";
+  }, [settings.visualStyle]);
+
+  const filteredPages = useMemo(() => {
+    const query = pageQuery.trim().toLowerCase();
+    return pages.filter((page) => {
+      if (pageFilter !== "ALL" && page.status !== pageFilter) return false;
+      if (!query) return true;
+      return (
+        page.title.toLowerCase().includes(query) ||
+        page.slug.toLowerCase().includes(query) ||
+        (page.summary ?? "").toLowerCase().includes(query)
+      );
+    });
+  }, [pageFilter, pageQuery, pages]);
+  const pagedPages = useMemo(
+    () => paginate(filteredPages, pagesPage, PAGE_SIZE),
+    [filteredPages, pagesPage],
+  );
+
+  const filteredMenuItems = useMemo(() => {
+    const query = menuQuery.trim().toLowerCase();
+    if (!query) return sortedMenu;
+    return sortedMenu.filter(
+      (item) =>
+        item.label.toLowerCase().includes(query) || item.href.toLowerCase().includes(query),
+    );
+  }, [menuQuery, sortedMenu]);
+
+  const filteredMediaAssets = useMemo(() => {
+    const query = mediaQuery.trim().toLowerCase();
+    if (!query) return mediaAssets;
+    return mediaAssets.filter(
+      (asset) =>
+        asset.originalName.toLowerCase().includes(query) ||
+        asset.fileName.toLowerCase().includes(query) ||
+        asset.mimeType.toLowerCase().includes(query),
+    );
+  }, [mediaAssets, mediaQuery]);
+  const pagedMedia = useMemo(
+    () => paginate(filteredMediaAssets, mediaPage, PAGE_SIZE),
+    [filteredMediaAssets, mediaPage],
+  );
+
+  const filteredMessages = useMemo(() => {
+    const query = messageQuery.trim().toLowerCase();
+    return messages.filter((message) => {
+      if (messageFilter !== "ALL" && message.status !== messageFilter) return false;
+      if (!query) return true;
+      return (
+        message.name.toLowerCase().includes(query) ||
+        message.email.toLowerCase().includes(query) ||
+        (message.subject ?? "").toLowerCase().includes(query) ||
+        message.message.toLowerCase().includes(query)
+      );
+    });
+  }, [messageFilter, messageQuery, messages]);
+  const pagedMessages = useMemo(
+    () => paginate(filteredMessages, messagesPage, PAGE_SIZE),
+    [filteredMessages, messagesPage],
+  );
+
+  const filteredUsers = useMemo(() => {
+    const query = userQuery.trim().toLowerCase();
+    return users.filter((user) => {
+      if (userFilter !== "ALL" && user.role !== userFilter) return false;
+      if (!query) return true;
+      return user.name.toLowerCase().includes(query) || user.email.toLowerCase().includes(query);
+    });
+  }, [userFilter, userQuery, users]);
+  const pagedUsers = useMemo(
+    () => paginate(filteredUsers, usersPage, PAGE_SIZE),
+    [filteredUsers, usersPage],
+  );
+
+  const filteredBranches = useMemo(() => {
+    const query = branchQuery.trim().toLowerCase();
+    return branches.filter((item) => {
+      if (branchStatusFilter !== "ALL" && item.status !== branchStatusFilter) return false;
+      if (!query) return true;
+      return item.name.toLowerCase().includes(query) || item.slug.toLowerCase().includes(query);
+    });
+  }, [branchQuery, branchStatusFilter, branches]);
+  const pagedBranches = useMemo(
+    () => paginate(filteredBranches, branchesPage, PAGE_SIZE),
+    [filteredBranches, branchesPage],
+  );
+
+  const filteredAnnouncements = useMemo(() => {
+    const query = announcementQuery.trim().toLowerCase();
+    return announcements.filter((item) => {
+      if (announcementStatusFilter !== "ALL" && item.status !== announcementStatusFilter) return false;
+      if (!query) return true;
+      return item.title.toLowerCase().includes(query) || item.slug.toLowerCase().includes(query);
+    });
+  }, [announcementQuery, announcementStatusFilter, announcements]);
+  const pagedAnnouncements = useMemo(
+    () => paginate(filteredAnnouncements, announcementsPage, PAGE_SIZE),
+    [filteredAnnouncements, announcementsPage],
+  );
+
+  const filteredAlbums = useMemo(() => {
+    const query = albumQuery.trim().toLowerCase();
+    return albums.filter((item) => {
+      if (albumStatusFilter !== "ALL" && item.status !== albumStatusFilter) return false;
+      if (!query) return true;
+      return item.title.toLowerCase().includes(query) || item.slug.toLowerCase().includes(query);
+    });
+  }, [albumQuery, albumStatusFilter, albums]);
+  const pagedAlbums = useMemo(
+    () => paginate(filteredAlbums, albumsPage, PAGE_SIZE),
+    [filteredAlbums, albumsPage],
+  );
+
+  const commandItems = useMemo(() => {
+    const navItems = visibleTabs.map((tab) => ({
+      key: `nav-${tab.id}`,
+      title: `${tab.label} sekmesine git`,
+      onSelect: () => {
+        setActiveTab(tab.id);
+        setCommandOpen(false);
+      },
+      subtitle: "Navigasyon",
+    }));
+
+    const pageItems = pages.map((item) => ({
+      key: `page-${item.id}`,
+      title: item.title,
+      subtitle: "Sayfa",
+      onSelect: () => {
+        setActiveTab("pages");
+        setEditingPage(item);
+        setCommandOpen(false);
+      },
+    }));
+
+    const branchItems = branches.map((item) => ({
+      key: `branch-${item.id}`,
+      title: item.name,
+      subtitle: "Brans",
+      onSelect: () => {
+        setActiveTab("branches");
+        setEditingBranch(item);
+        setCommandOpen(false);
+      },
+    }));
+
+    const announcementItems = announcements.map((item) => ({
+      key: `announcement-${item.id}`,
+      title: item.title,
+      subtitle: "Duyuru",
+      onSelect: () => {
+        setActiveTab("announcements");
+        setEditingAnnouncement(item);
+        setCommandOpen(false);
+      },
+    }));
+
+    const albumItems = albums.map((item) => ({
+      key: `album-${item.id}`,
+      title: item.title,
+      subtitle: "Galeri",
+      onSelect: () => {
+        setActiveTab("gallery");
+        setEditingAlbum(item);
+        setCommandOpen(false);
+      },
+    }));
+
+    const all = [...navItems, ...pageItems, ...branchItems, ...announcementItems, ...albumItems];
+    const query = commandQuery.trim().toLowerCase();
+    if (!query) return all.slice(0, 20);
+    return all
+      .filter(
+        (item) =>
+          item.title.toLowerCase().includes(query) || item.subtitle.toLowerCase().includes(query),
+      )
+      .slice(0, 30);
+  }, [visibleTabs, pages, branches, announcements, albums, commandQuery]);
+
+  const handlePageQueryChange = (value: string) => {
+    setPageQuery(value);
+    setPagesPage(1);
+  };
+
+  const handlePageFilterChange = (value: PageFilter) => {
+    setPageFilter(value);
+    setPagesPage(1);
+  };
+
+  const handleMediaQueryChange = (value: string) => {
+    setMediaQuery(value);
+    setMediaPage(1);
+  };
+
+  const handleMessageQueryChange = (value: string) => {
+    setMessageQuery(value);
+    setMessagesPage(1);
+  };
+
+  const handleMessageFilterChange = (value: MessageFilter) => {
+    setMessageFilter(value);
+    setMessagesPage(1);
+  };
+
+  const handleUserQueryChange = (value: string) => {
+    setUserQuery(value);
+    setUsersPage(1);
+  };
+
+  const handleUserFilterChange = (value: UserFilter) => {
+    setUserFilter(value);
+    setUsersPage(1);
+  };
+
+  const handleBranchQueryChange = (value: string) => {
+    setBranchQuery(value);
+    setBranchesPage(1);
+  };
+
+  const handleBranchFilterChange = (value: PageFilter) => {
+    setBranchStatusFilter(value);
+    setBranchesPage(1);
+  };
+
+  const handleAnnouncementQueryChange = (value: string) => {
+    setAnnouncementQuery(value);
+    setAnnouncementsPage(1);
+  };
+
+  const handleAnnouncementFilterChange = (value: PageFilter) => {
+    setAnnouncementStatusFilter(value);
+    setAnnouncementsPage(1);
+  };
+
+  const handleAlbumQueryChange = (value: string) => {
+    setAlbumQuery(value);
+    setAlbumsPage(1);
+  };
+
+  const handleAlbumFilterChange = (value: PageFilter) => {
+    setAlbumStatusFilter(value);
+    setAlbumsPage(1);
+  };
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setCommandOpen((prev) => !prev);
+      }
+      if (event.key === "Escape") {
+        setCommandOpen(false);
+        setIsMobileSidebarOpen(false);
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  const runTask = (task: () => Promise<void>, okMessage: string) => {
+    setError(null);
+    setSuccess(null);
+    startTransition(async () => {
+      try {
+        await task();
+        setSuccess(okMessage);
+      } catch (taskError) {
+        setError(taskError instanceof Error ? taskError.message : "Beklenmeyen hata.");
+      }
+    });
+  };
+
+  const refresh = async () => {
+    const response = await sendJson<{ ok: true; data: AdminInitialData }>("/api/auth/session", "GET");
+    const data = response.data;
+    setSettings(data.settings);
+    setPages(data.pages);
+    setMenuItems(data.menuItems);
+    setBranches(data.branches);
+    setAnnouncements(data.announcements);
+    setAlbums(data.albums);
+    setMediaAssets(data.mediaAssets);
+    setUsers(data.users);
+    setMessages(data.contactMessages);
+    setBranchesJson(JSON.stringify(data.branches, null, 2));
+    setAnnouncementsJson(JSON.stringify(data.announcements, null, 2));
+    setAlbumsJson(JSON.stringify(data.albums, null, 2));
+    setEditingPage((prev) => {
+      if (!data.pages.length) return emptyPage();
+      return data.pages.find((page) => page.id === prev.id) ?? data.pages[0];
+    });
+    setEditingBranch((prev) => {
+      if (!data.branches.length) return emptyBranch();
+      return data.branches.find((item) => item.id === prev.id) ?? data.branches[0];
+    });
+    setEditingAnnouncement((prev) => {
+      if (!data.announcements.length) return emptyAnnouncement();
+      return data.announcements.find((item) => item.id === prev.id) ?? data.announcements[0];
+    });
+    setEditingAlbum((prev) => {
+      if (!data.albums.length) return emptyAlbum();
+      return data.albums.find((item) => item.id === prev.id) ?? data.albums[0];
+    });
+  };
+
+  const refreshCalendar = async () => {
+    const response = await sendJson<{ ok: true; data: ScheduledItem[] }>("/api/admin/calendar", "GET");
+    setCalendarItems(response.data);
+  };
+
+  const refreshBackups = async () => {
+    const response = await sendJson<{ ok: true; data: BackupSnapshot[] }>("/api/admin/backups", "GET");
+    setBackupSnapshots(response.data);
+  };
+
+  useEffect(() => {
+    if (activeTab === "calendar") {
+      void refreshCalendar();
+    }
+    if (activeTab === "backups") {
+      void refreshBackups();
+    }
+  }, [activeTab]);
+
+  const saveBranch = () =>
+    runTask(async () => {
+      await sendJson("/api/admin/branches", "POST", editingBranch);
+      await refresh();
+    }, "Brans kaydedildi.");
+
+  const saveAnnouncement = () =>
+    runTask(async () => {
+      await sendJson("/api/admin/announcements", "POST", editingAnnouncement);
+      await refresh();
+    }, "Duyuru kaydedildi.");
+
+  const saveAlbum = () =>
+    runTask(async () => {
+      await sendJson("/api/admin/gallery/albums", "POST", editingAlbum);
+      await refresh();
+    }, "Album kaydedildi.");
+
+  return (
+    <div className="grid gap-5">
+      <header className="hero-gradient relative overflow-hidden rounded-3xl border border-[var(--border)] p-5 shadow-[0_26px_70px_-45px_rgba(9,32,38,0.45)] sm:p-6">
+        <div className="pointer-events-none absolute -right-20 -top-20 h-48 w-48 rounded-full bg-[var(--primary)]/20 blur-3xl" />
+        <div className="relative flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <p className="mb-1 inline-flex items-center gap-2 text-xs font-bold uppercase tracking-[0.14em] text-[var(--muted)]">
+              <Sparkles className="h-3.5 w-3.5" />
+              Yonetim Merkezi
+            </p>
+            <h1 className="text-2xl font-bold sm:text-3xl">Yonetim Paneli</h1>
+            <p className="mt-1 text-sm text-[var(--muted)]">{initialData.currentUser.name}</p>
+            <p className="mt-2 inline-flex rounded-full border border-[var(--border)] bg-[var(--surface)]/80 px-3 py-1 text-xs font-bold uppercase tracking-[0.12em] text-[var(--muted)]">
+              {initialData.currentUser.role}
+            </p>
+          </div>
+          <div className="flex gap-2">
+            <Button variant="ghost" onClick={() => runTask(refresh, "Yenilendi.")}>
+              Yenile
+            </Button>
+            <Button
+              variant="accent"
+              onClick={() =>
+                runTask(async () => {
+                  await sendJson("/api/auth/logout", "POST");
+                  window.location.reload();
+                }, "Cikis yapiliyor...")
+              }
+            >
+              Cikis
+            </Button>
+          </div>
+        </div>
+      </header>
+
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <QuickStat
+          icon={FileText}
+          label="Yayinda Sayfa"
+          value={String(pages.filter((page) => page.status === "PUBLISHED").length)}
+        />
+        <QuickStat
+          icon={ListOrdered}
+          label="Gorunur Menu"
+          value={String(menuItems.filter((item) => item.isVisible).length)}
+        />
+        <QuickStat
+          icon={MessageSquare}
+          label="Yeni Mesaj"
+          value={String(messages.filter((message) => message.status === "NEW").length)}
+        />
+        <QuickStat icon={UsersRound} label="Toplam Kullanici" value={String(users.length)} />
+      </div>
+
+      <div className="lg:hidden">
+        <Button variant="ghost" className="w-fit gap-2" onClick={() => setIsMobileSidebarOpen(true)}>
+          <MenuIcon className="h-4 w-4" />
+          Menu
+        </Button>
+      </div>
+
+      <div className="grid gap-4 lg:grid-cols-[auto_1fr]">
+        <aside
+          className={cn(
+            "hidden h-fit rounded-2xl border border-[var(--border)] bg-[var(--surface)]/92 p-2 backdrop-blur lg:block",
+            isSidebarCollapsed ? "w-20" : "w-64",
+          )}
+        >
+          <div className="mb-2 flex justify-end">
+            <Button variant="ghost" size="sm" onClick={() => setIsSidebarCollapsed((prev) => !prev)}>
+              {isSidebarCollapsed ? ">>" : "<<"}
+            </Button>
+          </div>
+          <nav className="grid gap-1">
+            {visibleTabs.map((tab) => {
+              const Icon = tab.icon;
+              return (
+                <button
+                  key={tab.id}
+                  className={cn(
+                    "inline-flex items-center rounded-xl px-3 py-2 text-sm font-semibold transition",
+                    isSidebarCollapsed ? "justify-center" : "justify-start gap-2",
+                    activeTab === tab.id
+                      ? "bg-[var(--primary)] text-[var(--primary-contrast)] shadow-[0_10px_25px_-18px_var(--primary)]"
+                      : "bg-transparent text-[var(--foreground)] hover:bg-[var(--surface-soft)]",
+                  )}
+                  onClick={() => setActiveTab(tab.id)}
+                >
+                  <Icon className="h-4 w-4 shrink-0" />
+                  {isSidebarCollapsed ? null : tab.label}
+                </button>
+              );
+            })}
+          </nav>
+        </aside>
+
+        <div className="grid gap-5">
+          {error ? <p className="rounded-xl border border-red-200 bg-red-50 p-3 text-red-700">{error}</p> : null}
+          {success ? (
+            <p className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-emerald-700">
+              {success}
+            </p>
+          ) : null}
+          {isPending ? <p className="text-sm text-[var(--muted)]">Islem suruyor...</p> : null}
+
+      {activeTab === "settings" ? (
+        <section className={sectionClass}>
+          <h2 className="text-xl font-bold">Site Ayarlari</h2>
+          <div className="grid gap-3 md:grid-cols-2">
+            <Input
+              label="Kulup Adi"
+              value={settings.clubName}
+              onChange={(clubName) => setSettings({ ...settings, clubName })}
+            />
+            <Input
+              label="Slogan"
+              value={settings.slogan ?? ""}
+              onChange={(slogan) => setSettings({ ...settings, slogan })}
+            />
+            <Input
+              label="Logo URL"
+              value={settings.logoUrl ?? ""}
+              onChange={(logoUrl) => setSettings({ ...settings, logoUrl })}
+            />
+            <Input
+              label="E-posta"
+              value={settings.contactEmail ?? ""}
+              onChange={(contactEmail) => setSettings({ ...settings, contactEmail })}
+            />
+            <Input
+              label="Telefon"
+              value={settings.phone ?? ""}
+              onChange={(phone) => setSettings({ ...settings, phone })}
+            />
+            <label className="grid gap-1">
+              <span className="text-sm font-semibold">Tema Yonu</span>
+              <select
+                value={settings.visualStyle}
+                className={fieldClass}
+                onChange={(event) =>
+                  setSettings({ ...settings, visualStyle: event.target.value as VisualStyle })
+                }
+              >
+                <option value="SPORTIVE">Sportif (enerjik)</option>
+                <option value="CORPORATE">Kurumsal (sade)</option>
+              </select>
+            </label>
+          </div>
+          <label className="inline-flex items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-sm font-semibold">
+            <input
+              type="checkbox"
+              checked={settings.showClubName}
+              onChange={(event) =>
+                setSettings({ ...settings, showClubName: event.target.checked })
+              }
+            />
+            Headerda site adi goster
+          </label>
+          <Button
+            className="w-fit"
+            onClick={() =>
+              runTask(async () => {
+                await sendJson("/api/admin/site-settings", "PUT", settings);
+                await refresh();
+              }, "Ayarlar kaydedildi.")
+            }
+          >
+            Kaydet
+          </Button>
+        </section>
+      ) : null}
+
+      {activeTab === "pages" ? (
+        <section className={sectionClass}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-xl font-bold">Sayfa Yonetimi</h2>
+            <Button variant="ghost" size="sm" onClick={() => setEditingPage(emptyPage())}>
+              + Yeni Sayfa
+            </Button>
+          </div>
+
+          <div className="grid gap-4 xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
+            <div className="grid gap-3">
+              <div className="flex flex-wrap gap-2">
+                <SearchInput
+                  value={pageQuery}
+                  onChange={handlePageQueryChange}
+                  placeholder="Baslik veya slug ara..."
+                />
+                <select
+                  className={fieldClass}
+                  value={pageFilter}
+                  onChange={(event) => handlePageFilterChange(event.target.value as PageFilter)}
+                >
+                  <option value="ALL">Tum Durumlar</option>
+                  <option value="PUBLISHED">Yayinda</option>
+                  <option value="DRAFT">Taslak</option>
+                </select>
+              </div>
+
+              <div className={tableShellClass}>
+                <table className={tableClass}>
+                  <thead>
+                    <tr>
+                      <th>Baslik</th>
+                      <th>Slug</th>
+                      <th>Durum</th>
+                      <th>Tip</th>
+                      <th>Guncelleme</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {pagedPages.items.length ? (
+                      pagedPages.items.map((page) => (
+                        <tr
+                          key={page.id || page.slug}
+                          className={cn(
+                            "cursor-pointer",
+                            editingPage.id === page.id && "bg-[var(--surface-soft)]/70",
+                          )}
+                          onClick={() => setEditingPage(page)}
+                        >
+                          <td className="font-medium">{page.title}</td>
+                          <td>{page.slug}</td>
+                          <td>
+                            <StatusPill status={page.status as PublishStatus} />
+                          </td>
+                          <td>{page.isSystem ? "Sistem" : "Ozel"}</td>
+                          <td>{formatDate(page.updatedAt)}</td>
+                        </tr>
+                      ))
+                    ) : (
+                      <tr>
+                        <td colSpan={5} className="text-center text-sm text-[var(--muted)]">
+                          Sonuc bulunamadi.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+
+              <PaginationControls
+                page={pagedPages.page}
+                totalPages={pagedPages.totalPages}
+                onChange={setPagesPage}
+              />
+            </div>
+
+            <div className="grid gap-3 rounded-2xl border border-[var(--border)] bg-[var(--background)]/70 p-4">
+              <h3 className="text-lg font-semibold">Sayfa Duzenleyici</h3>
+              <Input
+                label="Baslik"
+                value={editingPage.title}
+                onChange={(title) => setEditingPage({ ...editingPage, title })}
+              />
+              <Input
+                label="Slug"
+                value={editingPage.slug}
+                onChange={(slug) => setEditingPage({ ...editingPage, slug: slugify(slug) })}
+              />
+              <TextArea
+                label="Ozet"
+                value={editingPage.summary ?? ""}
+                onChange={(summary) => setEditingPage({ ...editingPage, summary })}
+              />
+              <StatusSelect
+                value={editingPage.status}
+                onChange={(status) => setEditingPage({ ...editingPage, status })}
+              />
+              <RichTextEditor
+                value={editingPage.content}
+                onChange={(content) => setEditingPage({ ...editingPage, content })}
+              />
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  onClick={() =>
+                    runTask(async () => {
+                      await sendJson("/api/admin/pages", "POST", editingPage);
+                      await refresh();
+                    }, "Sayfa kaydedildi.")
+                  }
+                >
+                  Kaydet
+                </Button>
+                {editingPage.id && !editingPage.isSystem ? (
+                  <Button
+                    variant="danger"
+                    onClick={() =>
+                      runTask(async () => {
+                        await sendJson(`/api/admin/pages/${editingPage.id}`, "DELETE");
+                        setEditingPage(emptyPage());
+                        await refresh();
+                      }, "Sayfa silindi.")
+                    }
+                  >
+                    Sil
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+          </div>
+        </section>
+      ) : null}
+
+      {activeTab === "menu" ? (
+        <section className={sectionClass}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-xl font-bold">Menu Duzeni</h2>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() =>
+                  setMenuItems((prev) => [
+                    ...prev,
+                    {
+                      id: `local-${crypto.randomUUID()}`,
+                      label: "Yeni Oge",
+                      href: "/yeni-oge",
+                      itemType: "CUSTOM_URL" as MenuItemType,
+                      order: prev.length,
+                      isVisible: true,
+                      pageId: null,
+                      branchId: null,
+                      createdAt: new Date(),
+                      updatedAt: new Date(),
+                    },
+                  ])
+                }
+              >
+                Oge Ekle
+              </Button>
+              <Button
+                size="sm"
+                onClick={() =>
+                  runTask(async () => {
+                    await sendJson("/api/admin/menu", "PUT", {
+                      items: menuItems.map((item, index) => ({
+                        id: item.id.startsWith("local-") ? null : item.id,
+                        label: item.label,
+                        href: item.href,
+                        itemType: item.itemType,
+                        order: index,
+                        isVisible: item.isVisible,
+                        pageId: item.pageId,
+                        branchId: item.branchId,
+                      })),
+                    });
+                    await refresh();
+                  }, "Menu kaydedildi.")
+                }
+              >
+                Menuyu Kaydet
+              </Button>
+            </div>
+          </div>
+
+          <SearchInput
+            value={menuQuery}
+            onChange={setMenuQuery}
+            placeholder="Menu etiketi veya URL ara..."
+          />
+
+          <div className="grid gap-2">
+            {filteredMenuItems.length ? (
+              filteredMenuItems.map((item) => (
+                <div
+                  key={item.id}
+                  draggable
+                  onDragStart={() => setDraggedMenuId(item.id)}
+                  onDragOver={(event) => event.preventDefault()}
+                  onDrop={() => {
+                    if (!draggedMenuId || draggedMenuId === item.id) return;
+                    const arr = [...sortedMenu];
+                    const from = arr.findIndex((x) => x.id === draggedMenuId);
+                    const to = arr.findIndex((x) => x.id === item.id);
+                    if (from < 0 || to < 0) return;
+                    const [moved] = arr.splice(from, 1);
+                    arr.splice(to, 0, moved);
+                    setMenuItems(arr.map((x, index) => ({ ...x, order: index })));
+                  }}
+                  className="grid gap-2 rounded-2xl border border-[var(--border)] bg-[var(--background)]/75 p-3 lg:grid-cols-[auto_1fr_1fr_auto]"
+                >
+                  <div className="mt-7 flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface)] text-[var(--muted)]">
+                    <GripVertical className="h-4 w-4" />
+                  </div>
+                  <Input
+                    label="Etiket"
+                    value={item.label}
+                    onChange={(label) =>
+                      setMenuItems((prev) =>
+                        prev.map((current) =>
+                          current.id === item.id ? { ...current, label } : current,
+                        ),
+                      )
+                    }
+                  />
+                  <Input
+                    label="URL"
+                    value={item.href}
+                    onChange={(href) =>
+                      setMenuItems((prev) =>
+                        prev.map((current) =>
+                          current.id === item.id ? { ...current, href } : current,
+                        ),
+                      )
+                    }
+                  />
+                  <label className="mt-7 inline-flex items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm font-semibold">
+                    <input
+                      type="checkbox"
+                      checked={item.isVisible}
+                      onChange={(event) =>
+                        setMenuItems((prev) =>
+                          prev.map((current) =>
+                            current.id === item.id
+                              ? { ...current, isVisible: event.target.checked }
+                              : current,
+                          ),
+                        )
+                      }
+                    />
+                    Gorunur
+                  </label>
+                </div>
+              ))
+            ) : (
+              <EmptyState text="Menu aramasina uygun oge bulunamadi." />
+            )}
+          </div>
+        </section>
+      ) : null}
+
+      {activeTab === "branches" ? (
+        <section className={sectionClass}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-xl font-bold">Brans Yonetimi</h2>
+            <div className="flex flex-wrap gap-2">
+              <Button variant="ghost" size="sm" onClick={() => setEditingBranch(emptyBranch())}>
+                + Yeni Brans
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() =>
+                  setAdvancedMode((prev) => ({ ...prev, branches: !prev.branches }))
+                }
+              >
+                {advancedMode.branches ? "GUI Moda Don" : "Advanced JSON"}
+              </Button>
+            </div>
+          </div>
+
+          {advancedMode.branches ? (
+            <JsonCrudPanel
+              title="Brans JSON"
+              value={branchesJson}
+              onChange={setBranchesJson}
+              onSave={() =>
+                runTask(async () => {
+                  for (const item of JSON.parse(branchesJson) as unknown[]) {
+                    await sendJson("/api/admin/branches", "POST", item);
+                  }
+                  await refresh();
+                }, "Brans verileri kaydedildi.")
+              }
+            />
+          ) : (
+            <div className="grid gap-4 xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
+              <div className="grid gap-3">
+                <div className="flex flex-wrap gap-2">
+                  <SearchInput
+                    value={branchQuery}
+                    onChange={handleBranchQueryChange}
+                    placeholder="Brans ara..."
+                  />
+                  <select
+                    className={fieldClass}
+                    value={branchStatusFilter}
+                    onChange={(event) =>
+                      handleBranchFilterChange(event.target.value as PageFilter)
+                    }
+                  >
+                    <option value="ALL">Tum Durumlar</option>
+                    <option value="PUBLISHED">Yayinda</option>
+                    <option value="DRAFT">Taslak</option>
+                  </select>
+                </div>
+                <div className={tableShellClass}>
+                  <table className={tableClass}>
+                    <thead>
+                      <tr>
+                        <th>Brans</th>
+                        <th>Slug</th>
+                        <th>Durum</th>
+                        <th>Plan</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {pagedBranches.items.length ? (
+                        pagedBranches.items.map((item) => (
+                          <tr
+                            key={item.id}
+                            className={cn(
+                              "cursor-pointer",
+                              editingBranch.id === item.id && "bg-[var(--surface-soft)]/70",
+                            )}
+                            onClick={() => setEditingBranch(item)}
+                          >
+                            <td className="font-medium">{item.name}</td>
+                            <td>{item.slug}</td>
+                            <td>
+                              <StatusPill status={item.status as PublishStatus} />
+                            </td>
+                            <td>{formatDateTimeLocal(item.scheduledPublishAt)}</td>
+                          </tr>
+                        ))
+                      ) : (
+                        <tr>
+                          <td colSpan={4} className="text-center text-sm text-[var(--muted)]">
+                            Brans sonucu bulunamadi.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+                <PaginationControls
+                  page={pagedBranches.page}
+                  totalPages={pagedBranches.totalPages}
+                  onChange={setBranchesPage}
+                />
+              </div>
+
+              <div className="grid gap-3 rounded-2xl border border-[var(--border)] bg-[var(--background)]/70 p-4">
+                <h3 className="text-lg font-semibold">Brans Duzenleyici</h3>
+                <Input
+                  label="Brans Adi"
+                  value={editingBranch.name}
+                  onChange={(name) => setEditingBranch({ ...editingBranch, name })}
+                />
+                <Input
+                  label="Slug"
+                  value={editingBranch.slug}
+                  onChange={(slug) => setEditingBranch({ ...editingBranch, slug: slugify(slug) })}
+                />
+                <StatusSelect
+                  value={editingBranch.status}
+                  onChange={(status) => setEditingBranch({ ...editingBranch, status })}
+                />
+                <DateTimeInput
+                  label="Planli Yayin"
+                  value={editingBranch.scheduledPublishAt}
+                  onChange={(scheduledPublishAt) =>
+                    setEditingBranch({ ...editingBranch, scheduledPublishAt })
+                  }
+                />
+                <TextArea
+                  label="Tanitim"
+                  value={editingBranch.intro ?? ""}
+                  onChange={(intro) => setEditingBranch({ ...editingBranch, intro })}
+                />
+                <Input
+                  label="Kapak URL"
+                  value={editingBranch.coverUrl ?? ""}
+                  onChange={(coverUrl) => setEditingBranch({ ...editingBranch, coverUrl })}
+                />
+                <div className="grid gap-2">
+                  <label className="text-sm font-semibold">Antrenorler</label>
+                  <ArrayEditor
+                    rows={editingBranch.coaches.map((coach) => ({
+                      id: coach.id,
+                      title: coach.name,
+                      subtitle: coach.title ?? "Antrenor",
+                    }))}
+                    onAdd={() =>
+                      setEditingBranch((prev) => ({
+                        ...prev,
+                        coaches: [
+                          ...prev.coaches,
+                          {
+                            id: `local-${crypto.randomUUID()}`,
+                            branchId: prev.id || "",
+                            name: "Yeni Antrenor",
+                            title: "",
+                            bio: "",
+                            photoUrl: "",
+                            order: prev.coaches.length,
+                          },
+                        ],
+                      }))
+                    }
+                    onDelete={(id) =>
+                      setEditingBranch((prev) => ({
+                        ...prev,
+                        coaches: prev.coaches.filter((coach) => coach.id !== id),
+                      }))
+                    }
+                  />
+                </div>
+                <div className="grid gap-2">
+                  <label className="text-sm font-semibold">Program</label>
+                  <ArrayEditor
+                    rows={editingBranch.scheduleItems.map((schedule) => ({
+                      id: schedule.id,
+                      title: schedule.dayLabel,
+                      subtitle: `${schedule.startTime} - ${schedule.endTime}`,
+                    }))}
+                    onAdd={() =>
+                      setEditingBranch((prev) => ({
+                        ...prev,
+                        scheduleItems: [
+                          ...prev.scheduleItems,
+                          {
+                            id: `local-${crypto.randomUUID()}`,
+                            branchId: prev.id || "",
+                            dayLabel: "Pazartesi",
+                            startTime: "18:00",
+                            endTime: "19:00",
+                            location: "",
+                            note: "",
+                            order: prev.scheduleItems.length,
+                          },
+                        ],
+                      }))
+                    }
+                    onDelete={(id) =>
+                      setEditingBranch((prev) => ({
+                        ...prev,
+                        scheduleItems: prev.scheduleItems.filter((item) => item.id !== id),
+                      }))
+                    }
+                  />
+                </div>
+                <div className="grid gap-2">
+                  <label className="text-sm font-semibold">Brans Galerisi</label>
+                  <ArrayEditor
+                    rows={editingBranch.galleryImages.map((image) => ({
+                      id: image.id,
+                      title: image.title ?? "Gorsel",
+                      subtitle: image.url,
+                    }))}
+                    onAdd={() =>
+                      setEditingBranch((prev) => ({
+                        ...prev,
+                        galleryImages: [
+                          ...prev.galleryImages,
+                          {
+                            id: `local-${crypto.randomUUID()}`,
+                            albumId: null,
+                            branchId: prev.id || "",
+                            title: "",
+                            url: "",
+                            alt: "",
+                            caption: "",
+                            order: prev.galleryImages.length,
+                            status: "PUBLISHED",
+                            createdAt: new Date(),
+                          },
+                        ],
+                      }))
+                    }
+                    onDelete={(id) =>
+                      setEditingBranch((prev) => ({
+                        ...prev,
+                        galleryImages: prev.galleryImages.filter((item) => item.id !== id),
+                      }))
+                    }
+                  />
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <Button onClick={saveBranch}>Kaydet</Button>
+                  {editingBranch.id ? (
+                    <Button
+                      variant="danger"
+                      onClick={() =>
+                        runTask(async () => {
+                          await sendJson(`/api/admin/branches/${editingBranch.id}`, "DELETE");
+                          setEditingBranch(emptyBranch());
+                          await refresh();
+                        }, "Brans silindi.")
+                      }
+                    >
+                      Sil
+                    </Button>
+                  ) : null}
+                </div>
+              </div>
+            </div>
+          )}
+        </section>
+      ) : null}
+
+      {activeTab === "announcements" ? (
+        <JsonCrudPanel
+          title="Duyuru JSON"
+          value={announcementsJson}
+          onChange={setAnnouncementsJson}
+          onSave={() =>
+            runTask(async () => {
+              for (const item of JSON.parse(announcementsJson) as unknown[]) {
+                await sendJson("/api/admin/announcements", "POST", item);
+              }
+              await refresh();
+            }, "Duyurular kaydedildi.")
+          }
+        />
+      ) : null}
+
+      {activeTab === "gallery" ? (
+        <JsonCrudPanel
+          title="Galeri JSON"
+          value={albumsJson}
+          onChange={setAlbumsJson}
+          onSave={() =>
+            runTask(async () => {
+              for (const item of JSON.parse(albumsJson) as unknown[]) {
+                await sendJson("/api/admin/gallery/albums", "POST", item);
+              }
+              await refresh();
+            }, "Albumler kaydedildi.")
+          }
+        />
+      ) : null}
+
+      {activeTab === "media" ? (
+        <section className={sectionClass}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-xl font-bold">Medya Kutuphanesi</h2>
+            <MediaUploader onUploaded={() => runTask(refresh, "Dosya yuklendi.")} />
+          </div>
+          <SearchInput
+            value={mediaQuery}
+            onChange={handleMediaQueryChange}
+            placeholder="Dosya adi veya MIME tipi ara..."
+          />
+          <div className={tableShellClass}>
+            <table className={tableClass}>
+              <thead>
+                <tr>
+                  <th>Dosya</th>
+                  <th>Tip</th>
+                  <th>Boyut</th>
+                  <th>Yuklenme</th>
+                  <th>Islem</th>
+                </tr>
+              </thead>
+              <tbody>
+                {pagedMedia.items.length ? (
+                  pagedMedia.items.map((asset) => (
+                    <tr key={asset.id}>
+                      <td className="font-medium">{asset.originalName}</td>
+                      <td>{asset.mimeType}</td>
+                      <td>{formatBytes(asset.size)}</td>
+                      <td>{formatDate(asset.createdAt)}</td>
+                      <td>
+                        <div className="flex flex-wrap gap-2">
+                          <a href={asset.url} target="_blank" rel="noreferrer">
+                            <Button variant="ghost" size="sm">
+                              Ac
+                            </Button>
+                          </a>
+                          <Button
+                            variant="danger"
+                            size="sm"
+                            onClick={() =>
+                              runTask(async () => {
+                                await sendJson(`/api/admin/media/${asset.id}`, "DELETE");
+                                await refresh();
+                              }, "Dosya silindi.")
+                            }
+                          >
+                            Sil
+                          </Button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))
+                ) : (
+                  <tr>
+                    <td colSpan={5} className="text-center text-sm text-[var(--muted)]">
+                      Medya sonucu bulunamadi.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+          <PaginationControls
+            page={pagedMedia.page}
+            totalPages={pagedMedia.totalPages}
+            onChange={setMediaPage}
+          />
+        </section>
+      ) : null}
+
+      {activeTab === "messages" ? (
+        <section className={sectionClass}>
+          <h2 className="text-xl font-bold">Gelen Mesajlar</h2>
+          <div className="flex flex-wrap gap-2">
+            <SearchInput
+              value={messageQuery}
+              onChange={handleMessageQueryChange}
+              placeholder="Isim, e-posta veya konu ara..."
+            />
+            <select
+              className={fieldClass}
+              value={messageFilter}
+              onChange={(event) =>
+                handleMessageFilterChange(event.target.value as MessageFilter)
+              }
+            >
+              <option value="ALL">Tum Durumlar</option>
+              <option value="NEW">NEW</option>
+              <option value="READ">READ</option>
+              <option value="ARCHIVED">ARCHIVED</option>
+            </select>
+          </div>
+
+          <div className={tableShellClass}>
+            <table className={tableClass}>
+              <thead>
+                <tr>
+                  <th>Gonderen</th>
+                  <th>Konu</th>
+                  <th>Mesaj</th>
+                  <th>Durum</th>
+                  <th>Islem</th>
+                </tr>
+              </thead>
+              <tbody>
+                {pagedMessages.items.length ? (
+                  pagedMessages.items.map((message) => (
+                    <tr key={message.id}>
+                      <td>
+                        <p className="font-medium">{message.name}</p>
+                        <p className="text-xs text-[var(--muted)]">{message.email}</p>
+                      </td>
+                      <td>{message.subject || "-"}</td>
+                      <td className="max-w-[320px]">{truncate(message.message, 110)}</td>
+                      <td>
+                        <MessageStatusPill status={message.status as ContactMessageStatus} />
+                      </td>
+                      <td>
+                        <div className="flex flex-wrap gap-1">
+                          {(["NEW", "READ", "ARCHIVED"] as ContactMessageStatus[]).map((status) => (
+                            <Button
+                              key={status}
+                              variant={message.status === status ? "primary" : "ghost"}
+                              size="sm"
+                              onClick={() =>
+                                runTask(async () => {
+                                  await sendJson("/api/admin/contact-messages", "PUT", {
+                                    id: message.id,
+                                    status,
+                                  });
+                                  await refresh();
+                                }, "Durum guncellendi.")
+                              }
+                            >
+                              {status}
+                            </Button>
+                          ))}
+                        </div>
+                      </td>
+                    </tr>
+                  ))
+                ) : (
+                  <tr>
+                    <td colSpan={5} className="text-center text-sm text-[var(--muted)]">
+                      Mesaj sonucu bulunamadi.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+          <PaginationControls
+            page={pagedMessages.page}
+            totalPages={pagedMessages.totalPages}
+            onChange={setMessagesPage}
+          />
+        </section>
+      ) : null}
+
+      {activeTab === "users" && isManager ? (
+        <section className={sectionClass}>
+          <h2 className="text-xl font-bold">Kullanici Yonetimi</h2>
+
+          <div className="grid gap-3 rounded-2xl border border-[var(--border)] bg-[var(--background)]/70 p-4 md:grid-cols-2">
+            <Input
+              label="Ad Soyad"
+              value={newUser.name}
+              onChange={(name) => setNewUser({ ...newUser, name })}
+            />
+            <Input
+              label="E-posta"
+              type="email"
+              value={newUser.email}
+              onChange={(email) => setNewUser({ ...newUser, email })}
+            />
+            <Input
+              label="Sifre"
+              type="password"
+              value={newUser.password}
+              onChange={(password) => setNewUser({ ...newUser, password })}
+            />
+            <label className="grid gap-1">
+              <span className="text-sm font-semibold">Rol</span>
+              <select
+                value={newUser.role}
+                className={fieldClass}
+                onChange={(event) =>
+                  setNewUser({ ...newUser, role: event.target.value as UserRole })
+                }
+              >
+                <option value="ADMIN">ADMIN</option>
+                <option value="KULUP_YONETICISI">KULUP_YONETICISI</option>
+              </select>
+            </label>
+            <Button
+              className="w-fit"
+              onClick={() =>
+                runTask(async () => {
+                  await sendJson("/api/admin/users", "POST", newUser);
+                  setNewUser({ name: "", email: "", password: "", role: "ADMIN" });
+                  await refresh();
+                }, "Kullanici olusturuldu.")
+              }
+            >
+              Kullanici Ekle
+            </Button>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            <SearchInput
+              value={userQuery}
+              onChange={handleUserQueryChange}
+              placeholder="Kullanici ara..."
+            />
+            <select
+              className={fieldClass}
+              value={userFilter}
+              onChange={(event) => handleUserFilterChange(event.target.value as UserFilter)}
+            >
+              <option value="ALL">Tum Roller</option>
+              <option value="ADMIN">ADMIN</option>
+              <option value="KULUP_YONETICISI">KULUP_YONETICISI</option>
+            </select>
+          </div>
+
+          <div className={tableShellClass}>
+            <table className={tableClass}>
+              <thead>
+                <tr>
+                  <th>Isim</th>
+                  <th>E-posta</th>
+                  <th>Rol</th>
+                  <th>Durum</th>
+                  <th>Olusturma</th>
+                  <th>Islem</th>
+                </tr>
+              </thead>
+              <tbody>
+                {pagedUsers.items.length ? (
+                  pagedUsers.items.map((user) => (
+                    <tr key={user.id}>
+                      <td className="font-medium">{user.name}</td>
+                      <td>{user.email}</td>
+                      <td>{user.role}</td>
+                      <td>{user.isActive ? "Aktif" : "Pasif"}</td>
+                      <td>{formatDate(user.createdAt)}</td>
+                      <td>
+                        <Button
+                          variant="danger"
+                          size="sm"
+                          disabled={user.id === initialData.currentUser.id}
+                          onClick={() =>
+                            runTask(async () => {
+                              await sendJson(`/api/admin/users/${user.id}`, "DELETE");
+                              await refresh();
+                            }, "Kullanici silindi.")
+                          }
+                        >
+                          Sil
+                        </Button>
+                      </td>
+                    </tr>
+                  ))
+                ) : (
+                  <tr>
+                    <td colSpan={6} className="text-center text-sm text-[var(--muted)]">
+                      Kullanici sonucu bulunamadi.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+          <PaginationControls
+            page={pagedUsers.page}
+            totalPages={pagedUsers.totalPages}
+            onChange={setUsersPage}
+          />
+        </section>
+      ) : null}
+    </div>
+  );
+}
+
+function emptyPage(): Page {
+  const now = new Date();
+  return {
+    id: "",
+    title: "",
+    slug: "",
+    summary: "",
+    content: "",
+    coverUrl: "",
+    status: "DRAFT",
+    isSystem: false,
+    systemKey: null,
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+const sectionClass =
+  "grid gap-3 rounded-3xl border border-[var(--border)] bg-[var(--surface)]/95 p-5 shadow-[0_26px_70px_-45px_rgba(9,32,38,0.45)]";
+
+const fieldClass =
+  "rounded-xl border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-sm transition focus:border-[var(--primary)] focus:outline-none focus:ring-2 focus:ring-[color-mix(in_srgb,var(--primary)_35%,transparent)]";
+
+const tableShellClass = "overflow-x-auto rounded-2xl border border-[var(--border)] bg-[var(--surface)]/85";
+
+const tableClass = "[&_th]:px-3 [&_th]:py-2.5 [&_th]:text-left [&_th]:text-xs [&_th]:font-bold [&_th]:uppercase [&_th]:tracking-[0.12em] [&_th]:text-[var(--muted)] [&_th]:border-b [&_td]:px-3 [&_td]:py-3 [&_td]:border-b [&_tbody_tr:hover]:bg-[var(--surface-soft)]/50 min-w-full text-sm";
+
+function Input({
+  label,
+  value,
+  onChange,
+  type = "text",
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  type?: string;
+}) {
+  return (
+    <label className="grid gap-1">
+      <span className="text-sm font-semibold">{label}</span>
+      <input
+        type={type}
+        className={fieldClass}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+      />
+    </label>
+  );
+}
+
+function TextArea({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <label className="grid gap-1">
+      <span className="text-sm font-semibold">{label}</span>
+      <textarea
+        rows={4}
+        className={fieldClass}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+      />
+    </label>
+  );
+}
+
+function StatusSelect({
+  value,
+  onChange,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <label className="grid gap-1">
+      <span className="text-sm font-semibold">Durum</span>
+      <select className={fieldClass} value={value} onChange={(event) => onChange(event.target.value)}>
+        <option value="DRAFT">Taslak</option>
+        <option value="PUBLISHED">Yayinda</option>
+      </select>
+    </label>
+  );
+}
+
+function JsonCrudPanel({
+  title,
+  value,
+  onChange,
+  onSave,
+}: {
+  title: string;
+  value: string;
+  onChange: (value: string) => void;
+  onSave: () => void;
+}) {
+  return (
+    <section className={sectionClass}>
+      <h2 className="text-xl font-bold">{title}</h2>
+      <textarea
+        rows={18}
+        className="w-full rounded-xl border border-[var(--border)] bg-[var(--background)] p-3 font-mono text-xs transition focus:border-[var(--primary)] focus:outline-none focus:ring-2 focus:ring-[color-mix(in_srgb,var(--primary)_35%,transparent)]"
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+      />
+      <Button className="w-fit" onClick={onSave}>
+        Kaydet
+      </Button>
+    </section>
+  );
+}
+
+function MediaUploader({ onUploaded }: { onUploaded: () => void }) {
+  const [file, setFile] = useState<File | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  return (
+    <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-dashed border-[var(--border)] bg-[var(--background)]/70 p-3">
+      <input
+        type="file"
+        className="text-sm text-[var(--muted)] file:mr-3 file:rounded-lg file:border file:border-[var(--border)] file:bg-[var(--surface)] file:px-3 file:py-1.5 file:text-xs file:font-semibold"
+        onChange={(event) => setFile(event.target.files?.[0] ?? null)}
+      />
+      <Button
+        disabled={!file || loading}
+        onClick={async () => {
+          if (!file) return;
+          setLoading(true);
+          const formData = new FormData();
+          formData.append("file", file);
+          const response = await fetch("/api/admin/media", { method: "POST", body: formData });
+          setLoading(false);
+          if (!response.ok) {
+            const payload = (await response.json()) as { message?: string };
+            throw new Error(payload.message ?? "Yukleme basarisiz.");
+          }
+          setFile(null);
+          onUploaded();
+        }}
+      >
+        {loading ? "Yukleniyor..." : "Dosya Yukle"}
+      </Button>
+    </div>
+  );
+}
+function QuickStat({
+  icon: Icon,
+  label,
+  value,
+}: {
+  icon: ComponentType<{ className?: string }>;
+  label: string;
+  value: string;
+}) {
+  return (
+    <article className="rounded-2xl border border-[var(--border)] bg-[var(--surface)]/92 p-4 shadow-[0_20px_40px_-34px_rgba(10,40,45,0.5)]">
+      <div className="mb-2 inline-flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--surface-soft)] text-[var(--secondary)]">
+        <Icon className="h-4 w-4" />
+      </div>
+      <p className="text-xs font-bold uppercase tracking-[0.12em] text-[var(--muted)]">{label}</p>
+      <p className="mt-1 text-base font-semibold">{value}</p>
+    </article>
+  );
+}
+
+function SearchInput({
+  value,
+  onChange,
+  placeholder,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  placeholder: string;
+}) {
+  return (
+    <label className="relative min-w-64 flex-1">
+      <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--muted)]" />
+      <input
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        placeholder={placeholder}
+        className={cn(fieldClass, "w-full pl-9")}
+      />
+    </label>
+  );
+}
+
+function PaginationControls({
+  page,
+  totalPages,
+  onChange,
+}: {
+  page: number;
+  totalPages: number;
+  onChange: (page: number) => void;
+}) {
+  if (totalPages <= 1) return null;
+
+  return (
+    <div className="flex items-center justify-end gap-2">
+      <Button variant="ghost" size="sm" onClick={() => onChange(page - 1)} disabled={page <= 1}>
+        <ChevronLeft className="h-4 w-4" />
+      </Button>
+      <span className="text-sm text-[var(--muted)]">
+        {page} / {totalPages}
+      </span>
+      <Button
+        variant="ghost"
+        size="sm"
+        onClick={() => onChange(page + 1)}
+        disabled={page >= totalPages}
+      >
+        <ChevronRight className="h-4 w-4" />
+      </Button>
+    </div>
+  );
+}
+
+function StatusPill({ status }: { status: PublishStatus }) {
+  return (
+    <span
+      className={cn(
+        "inline-flex rounded-full px-2.5 py-1 text-xs font-bold uppercase tracking-[0.1em]",
+        status === "PUBLISHED"
+          ? "bg-emerald-100 text-emerald-700"
+          : "bg-amber-100 text-amber-700",
+      )}
+    >
+      {status}
+    </span>
+  );
+}
+
+function MessageStatusPill({ status }: { status: ContactMessageStatus }) {
+  return (
+    <span
+      className={cn(
+        "inline-flex rounded-full px-2.5 py-1 text-xs font-bold uppercase tracking-[0.1em]",
+        status === "NEW" && "bg-sky-100 text-sky-700",
+        status === "READ" && "bg-emerald-100 text-emerald-700",
+        status === "ARCHIVED" && "bg-slate-200 text-slate-700",
+      )}
+    >
+      {status}
+    </span>
+  );
+}
+
+function EmptyState({ text }: { text: string }) {
+  return (
+    <p className="rounded-2xl border border-[var(--border)] bg-[var(--background)]/60 p-4 text-sm text-[var(--muted)]">
+      {text}
+    </p>
+  );
+}
+
+function paginate<T>(items: T[], page: number, pageSize: number) {
+  const totalPages = Math.max(1, Math.ceil(items.length / pageSize));
+  const safePage = Math.min(Math.max(page, 1), totalPages);
+  const start = (safePage - 1) * pageSize;
+  return {
+    items: items.slice(start, start + pageSize),
+    totalPages,
+    page: safePage,
+  };
+}
+
+function formatDate(value: Date) {
+  return new Intl.DateTimeFormat("tr-TR", {
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).format(new Date(value));
+}
+
+function formatBytes(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function truncate(value: string, maxLength: number) {
+  if (value.length <= maxLength) return value;
+  return `${value.slice(0, maxLength)}...`;
+}
