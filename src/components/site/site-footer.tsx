@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { Mail, MapPin, Phone, ArrowUpRight } from "lucide-react";
 
+import { NewsletterForm } from "@/components/site/newsletter-form";
+
 type SiteFooterProps = {
   settings: {
     clubName: string;
@@ -110,10 +112,34 @@ export function SiteFooter({ settings, menuItems }: SiteFooterProps) {
             </div>
           </div>
 
+          <div className="relative z-10 mt-8 rounded-2xl border border-[var(--border)] bg-[var(--surface-muted)] p-5">
+            <div className="grid gap-4 lg:grid-cols-[1fr_1.1fr] lg:items-center">
+              <div>
+                <p className="text-[0.68rem] font-extrabold uppercase tracking-[0.18em] text-[var(--muted)]">
+                  E-Bülten
+                </p>
+                <p className="mt-1 text-sm font-semibold text-[var(--foreground)]">
+                  Kulüp duyuruları, turnuva takvimi ve haberlerden haberdar olun.
+                </p>
+              </div>
+              <NewsletterForm />
+            </div>
+          </div>
+
           <div className="metal-divider mt-8" />
-          <div className="relative z-10 mt-5 flex flex-col gap-2 text-xs font-medium text-[var(--muted)] sm:flex-row sm:items-center sm:justify-between">
+          <div className="relative z-10 mt-5 flex flex-col gap-3 text-xs font-medium text-[var(--muted)] sm:flex-row sm:items-center sm:justify-between">
             <p>{new Date().getFullYear()} LMZSK Spor Kulübü. Tüm hakları saklıdır.</p>
-            <p>Yönetilebilir spor kulübü altyapısı ile hazırlandı.</p>
+            <div className="flex flex-wrap items-center gap-4">
+              <Link href="/kvkk" className="hover:text-[var(--foreground)]">
+                KVKK Aydınlatma Metni
+              </Link>
+              <Link href="/gizlilik-politikasi" className="hover:text-[var(--foreground)]">
+                Gizlilik Politikası
+              </Link>
+              <Link href="/cerez-politikasi" className="hover:text-[var(--foreground)]">
+                Çerez Bilgilendirmesi
+              </Link>
+            </div>
           </div>
         </div>
       </div>

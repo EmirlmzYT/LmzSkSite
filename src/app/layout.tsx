@@ -1,5 +1,5 @@
 ﻿import type { Metadata } from "next";
-import { Playfair_Display, Plus_Jakarta_Sans } from "next/font/google";
+import { Bebas_Neue, Inter } from "next/font/google";
 
 import { AnalyticsTracker } from "@/components/site/analytics-tracker";
 import { RootShell } from "@/components/site/root-shell";
@@ -9,15 +9,15 @@ import { getSiteLayoutData } from "@/lib/site-data";
 
 import "./globals.css";
 
-const jakarta = Plus_Jakarta_Sans({
-  variable: "--font-jakarta",
+const inter = Inter({
+  variable: "--font-inter",
   subsets: ["latin"],
 });
 
-const playfair = Playfair_Display({
-  variable: "--font-playfair",
+const bebas = Bebas_Neue({
+  variable: "--font-bebas",
   subsets: ["latin"],
-  weight: ["500", "700"],
+  weight: "400",
 });
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -97,7 +97,7 @@ export default async function RootLayout({
     <html
       lang="tr"
       data-visual-style={layoutData.settings.visualStyle === "CORPORATE" ? "corporate" : "sportive"}
-      className={`${jakarta.variable} ${playfair.variable} h-full antialiased`}
+      className={`${inter.variable} ${bebas.variable} h-full antialiased`}
     >
       <body className="min-h-full flex flex-col bg-[var(--background)] text-[var(--foreground)]">
         <script

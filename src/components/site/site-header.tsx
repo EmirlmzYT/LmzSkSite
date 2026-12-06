@@ -1,8 +1,9 @@
 "use client";
 
+import { useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import { Trophy } from "lucide-react";
+import { Menu, Trophy, X } from "lucide-react";
 
 import { useThemeMode } from "@/components/site/theme-provider";
 import { cn } from "@/lib/cn";
@@ -24,6 +25,7 @@ type SiteHeaderProps = {
 
 export function SiteHeader({ settings, menuItems }: SiteHeaderProps) {
   const { mode } = useThemeMode();
+  const [mobileOpen, setMobileOpen] = useState(false);
   const visibleItems = menuItems.filter((item) => item.isVisible);
   const activeLogoUrl = mode === "dark" && settings.darkLogoUrl ? settings.darkLogoUrl : settings.logoUrl;
 
@@ -40,14 +42,42 @@ export function SiteHeader({ settings, menuItems }: SiteHeaderProps) {
             ) : null}
           </Link>
 
-          <nav className="site-nav-scroll" aria-label="Ana menü">
-          {visibleItems.map((item) => (
-            <Link key={item.id} href={item.href} className={navClass}>
-              {item.label}
-            </Link>
-          ))}
+          <nav className="site-nav-scroll hidden md:flex" aria-label="Ana menü">
+            {visibleItems.map((item) => (
+              <Link key={item.id} href={item.href} className={navClass}>
+                {item.label}
+              </Link>
+            ))}
           </nav>
+
+          <button
+            type="button"
+            onClick={() => setMobileOpen((prev) => !prev)}
+            aria-label={mobileOpen ? "Menüyü kapat" : "Menüyü aç"}
+            aria-expanded={mobileOpen}
+            className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface-strong)] text-[var(--foreground)] md:hidden"
+          >
+            {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+          </button>
         </div>
+
+        {mobileOpen ? (
+          <nav
+            aria-label="Mobil menü"
+            className="mt-2 grid gap-1 rounded-2xl border border-[var(--border)] bg-[var(--surface-strong)] p-3 shadow-lg md:hidden"
+          >
+            {visibleItems.map((item) => (
+              <Link
+                key={item.id}
+                href={item.href}
+                onClick={() => setMobileOpen(false)}
+                className="rounded-xl px-3.5 py-2.5 text-sm font-semibold text-[var(--foreground)] transition hover:bg-[var(--surface-soft)]"
+              >
+                {item.label}
+              </Link>
+            ))}
+          </nav>
+        ) : null}
       </div>
     </header>
   );

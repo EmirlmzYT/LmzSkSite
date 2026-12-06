@@ -12,6 +12,7 @@ type FormState = {
   phone: string;
   subject: string;
   message: string;
+  website: string;
 };
 
 const initialState: FormState = {
@@ -20,6 +21,7 @@ const initialState: FormState = {
   phone: "",
   subject: "",
   message: "",
+  website: "",
 };
 
 export function ContactForm() {
@@ -54,6 +56,16 @@ export function ContactForm() {
 
   return (
     <form onSubmit={handleSubmit} className="grid gap-4">
+      <input
+        type="text"
+        name="website"
+        value={form.website}
+        onChange={(event) => setForm((prev) => ({ ...prev, website: event.target.value }))}
+        tabIndex={-1}
+        autoComplete="off"
+        aria-hidden="true"
+        className="hidden"
+      />
       <div className="grid gap-4 md:grid-cols-2">
         <Input
           label="Ad Soyad"

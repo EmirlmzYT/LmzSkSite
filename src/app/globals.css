@@ -33,8 +33,8 @@
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-jakarta);
-  --font-serif: var(--font-playfair);
+  --font-sans: var(--font-inter);
+  --font-display: var(--font-bebas);
 }
 
 html {

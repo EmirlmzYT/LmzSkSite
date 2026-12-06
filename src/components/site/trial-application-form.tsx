@@ -1,6 +1,7 @@
 ﻿"use client";
 
 import { useMemo, useState, useTransition } from "react";
+import Link from "next/link";
 import { CheckCircle2, Send } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -209,6 +210,17 @@ export function TrialApplicationForm({ branches }: { branches: BranchOption[] })
           {status}
         </p>
       ) : null}
+
+      <label className="flex items-start gap-2.5 text-xs leading-5 text-[var(--muted)]">
+        <input type="checkbox" required className="mt-1 h-4 w-4 accent-[var(--primary)]" />
+        <span>
+          <Link href="/kvkk" className="underline hover:text-[var(--foreground)]">
+            KVKK Aydınlatma Metni
+          </Link>
+          &apos;ni okudum ve onaylıyorum. 18 yaşından küçük sporcular için veli/vasi izni ile
+          başvuru yapıldığını beyan ederim.
+        </span>
+      </label>
 
       <Button type="submit" size="lg" className="w-full justify-center gap-2 sm:w-auto" disabled={isPending}>
         {isPending ? <Send className="h-4 w-4" /> : <CheckCircle2 className="h-4 w-4" />}

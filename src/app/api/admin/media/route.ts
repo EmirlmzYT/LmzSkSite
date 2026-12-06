@@ -9,6 +9,9 @@ import { createImageVariants } from "@/lib/media-processing";
 import { prisma } from "@/lib/prisma";
 
 const uploadsDir = path.join(process.cwd(), "public", "uploads");
+const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
+const ALLOWED_MIME_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
+const ALLOWED_EXTENSIONS = new Set([".jpg", ".jpeg", ".png", ".webp"]);
 
 export async function GET(request: NextRequest) {
   const { error } = await requireApiUser(request);
@@ -41,7 +44,21 @@ export async function POST(request: NextRequest) {
 
   const createdAssets = [];
   for (const file of files) {
-    const ext = file.name.includes(".") ? `.${file.name.split(".").pop()}` : "";
+    const ext = file.name.includes(".") ? `.${file.name.split(".").pop()?.toLowerCase()}` : "";
+    if (!ALLOWED_MIME_TYPES.has(file.type) || !ALLOWED_EXTENSIONS.has(ext)) {
+      return NextResponse.json(
+        { ok: false, message: "Sadece JPG, PNG veya WebP görseller yüklenebilir." },
+        { status: 400 },
+      );
+    }
+
+    if (file.size > MAX_UPLOAD_BYTES) {
+      return NextResponse.json(
+        { ok: false, message: "Dosya boyutu en fazla 5 MB olabilir." },
+        { status: 400 },
+      );
+    }
+
     const generatedName = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
     const fileName = `${generatedName}${ext}`;
     const relativePath = path.join("uploads", fileName);

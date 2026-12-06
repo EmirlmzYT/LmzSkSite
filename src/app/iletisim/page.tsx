@@ -72,6 +72,22 @@ export default async function ContactPage() {
             <ContactForm />
           </article>
         </div>
+
+        <article className="panel-card overflow-hidden">
+          <p className="text-[0.68rem] font-extrabold uppercase tracking-[0.18em] text-[var(--muted)]">
+            Konum
+          </p>
+          <h2 className="mb-4 mt-2 text-xl font-semibold sm:text-2xl">Kulüp Haritası</h2>
+          <div className="overflow-hidden rounded-2xl border border-[var(--border)]">
+            <iframe
+              title="LMZSK Spor Kulübü Konumu"
+              src={`https://maps.google.com/maps?q=${encodeURIComponent(layout.settings.address || "İstanbul")}&output=embed`}
+              className="h-72 w-full border-0 sm:h-80"
+              loading="lazy"
+              referrerPolicy="no-referrer-when-downgrade"
+            />
+          </div>
+        </article>
       </div>
     </section>
   );
